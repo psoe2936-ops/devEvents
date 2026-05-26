@@ -10,7 +10,7 @@ const Navbar = () => {
                     <p>DevEvent</p>
                 </Link>
 
-                <ul>
+                <ul className='list-none'>
                     <li><Link href='/'>Home</Link></li>
                     <li><Link href='/events'>Events</Link></li>
                     <li><Link href='/create-event'>Create Event</Link></li>

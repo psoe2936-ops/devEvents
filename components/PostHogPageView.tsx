@@ -20,5 +20,5 @@ export function PostHogPageView() {
     }
   }, [pathname, searchParams, posthog])
 
-  return null
+  return null  
 }
