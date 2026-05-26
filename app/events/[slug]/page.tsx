@@ -1,10 +1,13 @@
 import BookEvent from '@/components/BookEvent';
 import Image from 'next/image';
 import { notFound } from 'next/navigation';
-import {getSimilarEventsBySlug} from '@/lib/actions/event.action';
+import { Suspense } from 'react';
+import { getSimilarEventsBySlug } from '@/lib/actions/event.action';
+import { getBookingCountByEventId } from '@/lib/bookings';
 import EventCard from '@/components/EventCard';
 
 type EventDetails = {
+  _id: string;
   description: string;
   image: string;
   overview: string;
@@ -18,8 +21,6 @@ type EventDetails = {
   tags: string[];
   organizer: string;
 };
-
-const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000';
 
 const requiredEventFields = [
   'description',
@@ -44,6 +45,7 @@ const isEventDetails = (value: unknown): value is EventDetails => {
   if (!isRecord(value)) return false;
 
   return (
+    typeof value._id === 'string' &&
     requiredEventFields.every((field) => typeof value[field] === 'string' && value[field].trim().length > 0) &&
     isStringArray(value.agenda) &&
     isStringArray(value.tags)
@@ -52,7 +54,7 @@ const isEventDetails = (value: unknown): value is EventDetails => {
 
 const fetchEventDetails = async (slug: string): Promise<EventDetails | null> => {
   try {
-    const response = await fetch(`${BASE_URL}/api/events/${slug}`, { cache: 'no-store' });
+    const response = await fetch(`/api/events/${slug}`, { cache: 'no-store' });
 
     if (!response.ok) {
       console.error(`Failed to fetch event "${slug}": ${response.status} ${response.statusText}`);
@@ -129,7 +131,7 @@ const EventTags=  ({tags} : {tags:string[]}) => (
 );
 
 
-const EventDetailsPage = async ({params} : {params: Promise<{slug:string}>}) => {
+const EventDetailsContent = async ({params} : {params: Promise<{slug:string}>}) => {
 
 
   const {slug} = await params;
@@ -139,7 +141,7 @@ const EventDetailsPage = async ({params} : {params: Promise<{slug:string}>}) => 
     return notFound();
   }
 
-  const bookings = 10;
+  const bookings = await getBookingCountByEventId(event._id);
 
   const similarEvents = await getSimilarEventsBySlug(slug);
 
@@ -170,7 +172,7 @@ const EventDetailsPage = async ({params} : {params: Promise<{slug:string}>}) => 
    <section className='flex-col-gap-2'>
       <h2>Event Details</h2>
 
-      <EventDetailItem icon='/icons/calendar.svg' alt='location' label={date} />
+      <EventDetailItem icon='/icons/calendar.svg' alt='event date' label={date} />
       <EventDetailItem icon='/icons/clock.svg' alt='time' label={time} />
       <EventDetailItem icon='/icons/pin.svg' alt='location' label={location} />
       <EventDetailItem icon='/icons/mode.svg' alt='mode' label={mode} />
@@ -198,11 +200,9 @@ const EventDetailsPage = async ({params} : {params: Promise<{slug:string}>}) => 
         {bookings > 0 ? (
           <p className='text-sm'>
             Join {bookings} people who have already booked their spot!
-            </p>
-        ) : (
-          <p className='text-sm'>Be the first to book your spot</p>
-        )}
-        <BookEvent/>
+          </p>
+        ) : null}
+        <BookEvent eventId={event._id} />
      </div>
 </aside>
 
@@ -232,4 +232,10 @@ const EventDetailsPage = async ({params} : {params: Promise<{slug:string}>}) => 
   )
 }
 
-export default EventDetailsPage
+const EventDetailsPage = ({ params }: { params: Promise<{ slug: string }> }) => (
+  <Suspense fallback={<p className="text-center mt-10">Loading event...</p>}>
+    <EventDetailsContent params={params} />
+  </Suspense>
+);
+
+export default EventDetailsPage;

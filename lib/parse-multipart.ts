@@ -1,8 +1,10 @@
 import Busboy from "busboy";
 import formidable from "formidable";
-import { readFileSync, unlinkSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { readFile, unlink } from "node:fs/promises";
 import { IncomingMessage } from "http";
 import { Readable } from "stream";
+import { MAX_UPLOAD_BYTES } from "@/lib/read-body-with-limit";
 
 export type ParsedMultipart = {
   fields: Record<string, string>;
@@ -63,7 +65,15 @@ export const parseMultipartWithBusboy = (
     const fields: Record<string, string> = {};
     const files: Record<string, Buffer> = {};
 
-    const busboy = Busboy({ headers: { "content-type": contentType } });
+    const busboy = Busboy({
+      headers: { "content-type": contentType },
+      limits: {
+        fileSize: MAX_UPLOAD_BYTES,
+        files: 1,
+        fields: 32,
+        parts: 40,
+      },
+    });
 
     busboy.on("field", (name, value) => {
       fields[name] = value;
@@ -107,29 +117,44 @@ export const parseMultipartWithFormidable = (
         return;
       }
 
-      for (const [name, value] of Object.entries(parsedFields)) {
-        if (Array.isArray(value)) {
-          fields[name] = value[0] ?? "";
-        } else if (typeof value === "string") {
-          fields[name] = value;
-        }
-      }
-
-      for (const [name, file] of Object.entries(parsedFiles)) {
-        const entry = Array.isArray(file) ? file[0] : file;
-        if (!entry) continue;
-
-        const filepath = "filepath" in entry ? entry.filepath : undefined;
-        if (filepath) {
-          try {
-            files[name] = readFileSync(filepath);
-          } finally {
-            unlinkSync(filepath);
+      void (async () => {
+        try {
+          for (const [name, value] of Object.entries(parsedFields)) {
+            if (Array.isArray(value)) {
+              fields[name] = value[0] ?? "";
+            } else if (typeof value === "string") {
+              fields[name] = value;
+            }
           }
-        }
-      }
 
-      resolve({ fields, files });
+          for (const [name, file] of Object.entries(parsedFiles)) {
+            const entry = Array.isArray(file) ? file[0] : file;
+            if (!entry) continue;
+
+            const filepath = "filepath" in entry ? entry.filepath : undefined;
+            if (!filepath) continue;
+
+            try {
+              files[name] = await readFile(filepath);
+            } catch (readError) {
+              reject(readError);
+              return;
+            } finally {
+              if (existsSync(filepath)) {
+                try {
+                  await unlink(filepath);
+                } catch {
+                  // Best-effort temp file cleanup.
+                }
+              }
+            }
+          }
+
+          resolve({ fields, files });
+        } catch (processingError) {
+          reject(processingError);
+        }
+      })();
     });
   });
 
@@ -153,7 +178,7 @@ export const parseMultipartRequest = async (
     const formData = await new Request("http://localhost", {
       method: "POST",
       headers: { "content-type": normalizedContentType },
-      body: rawBody,
+      body: new Uint8Array(rawBody),
     }).formData();
 
     const body: Record<string, unknown> = Object.fromEntries(formData.entries());

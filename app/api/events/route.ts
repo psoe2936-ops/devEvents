@@ -4,6 +4,10 @@ import {
   EmptyMultipartBodyError,
   parseMultipartRequest,
 } from "@/lib/parse-multipart";
+import {
+  readBodyWithLimit,
+  RequestBodyTooLargeError,
+} from "@/lib/read-body-with-limit";
 import { revalidateTag } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
 import { Event } from "@/database/event.model";
@@ -48,11 +52,11 @@ const parseArrayFields = (body: EventRequestBody): boolean => {
   try {
     if (typeof body.agenda === "string") body.agenda = JSON.parse(body.agenda);
     if (typeof body.tags === "string") body.tags = JSON.parse(body.tags);
-
-    return true;
   } catch {
     return false;
   }
+
+  return Array.isArray(body.agenda) && Array.isArray(body.tags);
 };
 
 const ensureImageUrl = (body: EventRequestBody): boolean => {
@@ -76,6 +80,9 @@ const uploadToCloudinary = (buffer: Buffer): Promise<{ secure_url: string }> =>
       .end(buffer);
   });
 
+const bodyTooLargeResponse = () =>
+  NextResponse.json({ message: "Request body is too large" }, { status: 413 });
+
 export async function POST(request: NextRequest) {
   try {
     await connectToDatabase();
@@ -84,7 +91,18 @@ export async function POST(request: NextRequest) {
     let body: EventRequestBody;
 
     if (contentType.includes("application/json")) {
-      const jsonBody: unknown = await request.json();
+      let jsonBody: unknown;
+
+      try {
+        const rawBody = await readBodyWithLimit(request);
+        jsonBody = JSON.parse(rawBody.toString("utf8"));
+      } catch (error) {
+        if (error instanceof RequestBodyTooLargeError) {
+          return bodyTooLargeResponse();
+        }
+
+        return NextResponse.json({ message: "Invalid JSON body" }, { status: 400 });
+      }
 
       if (!isObjectBody(jsonBody)) {
         return NextResponse.json(
@@ -94,8 +112,26 @@ export async function POST(request: NextRequest) {
       }
 
       body = jsonBody;
+
+      if (!parseArrayFields(body)) {
+        return NextResponse.json(
+          { message: "Agenda and tags must be valid JSON arrays" },
+          { status: 400 }
+        );
+      }
     } else if (contentType.includes("application/x-www-form-urlencoded")) {
-      const parsedBody = parseTextBody(await request.text());
+      let parsedBody: EventRequestBody | null;
+
+      try {
+        const rawBody = await readBodyWithLimit(request);
+        parsedBody = parseTextBody(rawBody.toString("utf8"));
+      } catch (error) {
+        if (error instanceof RequestBodyTooLargeError) {
+          return bodyTooLargeResponse();
+        }
+
+        throw error;
+      }
 
       if (!parsedBody) {
         return NextResponse.json(
@@ -123,7 +159,18 @@ export async function POST(request: NextRequest) {
       const isMultipart = contentType.includes("multipart/form-data");
 
       if (isMultipart && !contentType.includes("boundary=")) {
-        const parsedBody = parseTextBody(await request.text());
+        let parsedBody: EventRequestBody | null;
+
+        try {
+          const rawBody = await readBodyWithLimit(request);
+          parsedBody = parseTextBody(rawBody.toString("utf8"));
+        } catch (error) {
+          if (error instanceof RequestBodyTooLargeError) {
+            return bodyTooLargeResponse();
+          }
+
+          throw error;
+        }
 
         if (!parsedBody) {
           return NextResponse.json(
@@ -151,9 +198,13 @@ export async function POST(request: NextRequest) {
         let parsed: Awaited<ReturnType<typeof parseMultipartRequest>>;
 
         try {
-          const rawBody = Buffer.from(await request.arrayBuffer());
+          const rawBody = await readBodyWithLimit(request);
           parsed = await parseMultipartRequest(contentType, rawBody);
         } catch (error) {
+          if (error instanceof RequestBodyTooLargeError) {
+            return bodyTooLargeResponse();
+          }
+
           if (error instanceof EmptyMultipartBodyError) {
             return NextResponse.json(
               {
