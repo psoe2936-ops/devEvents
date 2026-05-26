@@ -4,76 +4,8 @@ import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 import { getSimilarEventsBySlug } from '@/lib/actions/event.action';
 import { getBookingCountByEventId } from '@/lib/bookings';
+import { getEventBySlug } from '@/lib/events';
 import EventCard from '@/components/EventCard';
-
-type EventDetails = {
-  _id: string;
-  description: string;
-  image: string;
-  overview: string;
-  title: string;
-  date: string;
-  time: string;
-  location: string;
-  mode: string;
-  agenda: string[];
-  audience: string;
-  tags: string[];
-  organizer: string;
-};
-
-const requiredEventFields = [
-  'description',
-  'image',
-  'overview',
-  'title',
-  'date',
-  'time',
-  'location',
-  'mode',
-  'audience',
-  'organizer',
-] as const;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const isStringArray = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every((item) => typeof item === 'string');
-
-const isEventDetails = (value: unknown): value is EventDetails => {
-  if (!isRecord(value)) return false;
-
-  return (
-    typeof value._id === 'string' &&
-    requiredEventFields.every((field) => typeof value[field] === 'string' && value[field].trim().length > 0) &&
-    isStringArray(value.agenda) &&
-    isStringArray(value.tags)
-  );
-};
-
-const fetchEventDetails = async (slug: string): Promise<EventDetails | null> => {
-  try {
-    const response = await fetch(`/api/events/${slug}`, { cache: 'no-store' });
-
-    if (!response.ok) {
-      console.error(`Failed to fetch event "${slug}": ${response.status} ${response.statusText}`);
-      return null;
-    }
-
-    const data: unknown = await response.json();
-
-    if (!isRecord(data) || !isEventDetails(data.event)) {
-      console.error(`Invalid event response for slug "${slug}"`);
-      return null;
-    }
-
-    return data.event;
-  } catch (error) {
-    console.error(`Unexpected error fetching event "${slug}":`, error);
-    return null;
-  }
-};
 
 const normalizeAgenda = (agenda: string[] = []): string[] => {
   if (agenda.length === 1) {
@@ -135,7 +67,7 @@ const EventDetailsContent = async ({params} : {params: Promise<{slug:string}>}) 
 
 
   const {slug} = await params;
-  const event = await fetchEventDetails(slug);
+  const event = await getEventBySlug(slug);
 
   if(!event) {
     return notFound();
@@ -202,7 +134,7 @@ const EventDetailsContent = async ({params} : {params: Promise<{slug:string}>}) 
             Join {bookings} people who have already booked their spot!
           </p>
         ) : null}
-        <BookEvent eventId={event._id} />
+        <BookEvent eventId={event._id} slug={event.slug}/>
      </div>
 </aside>
 

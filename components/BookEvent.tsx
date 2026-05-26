@@ -1,12 +1,16 @@
 'use client';
 
+import { createBooking } from '@/lib/actions/booking.action';
 import { FormEvent, useState } from 'react';
+import { usePostHog } from 'posthog-js/react';
 
 type BookEventProps = {
   eventId: string;
+  slug: string;
 };
 
-const BookEvent = ({ eventId }: BookEventProps) => {
+const BookEvent = ({ eventId, slug }: BookEventProps) => {
+  const posthog = usePostHog();
   const [submitted, setSubmitted] = useState(false);
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
@@ -18,24 +22,18 @@ const BookEvent = ({ eventId }: BookEventProps) => {
     setError('');
 
     try {
-      const response = await fetch('/api/bookings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ eventId, email }),
-      });
+      const result = await createBooking({ eventId, slug, email });
 
-      const data: { message?: string } = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.message || 'Booking failed');
+      if (result.success) {
+        setSubmitted(true);
+        posthog?.capture('event_booked', { eventId, slug });
       }
-
-      setSubmitted(true);
     } catch (submitError) {
       const message =
         submitError instanceof Error ? submitError.message : 'Booking failed';
       console.error('Booking submission failed:', submitError);
       setError(message);
+      posthog?.captureException(submitError);
     } finally {
       setPending(false);
     }
